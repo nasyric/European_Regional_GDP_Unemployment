@@ -1,0 +1,215 @@
+##Research Project 1 to learn how to use Eurostat without help: Regional Unemployment and GDP growth
+
+library(tidyverse)
+library(eurostat)
+library(dplyr)
+library(janitor)
+library(sf)
+library(ggplot2)
+library(giscoR)
+library(viridis)
+
+regionalgdp <- get_eurostat(
+  id = "nama_10r_2gdp",
+  time_format = "date"
+)
+
+regionalgdp2 <- get_eurostat(
+  id = "tgs00003",
+  time_format = "date"
+)
+
+runemployment <- get_eurostat(
+  id = "lfst_r_lfu3rt",
+  time_format = "date"
+)
+
+remployment <- get_eurostat(
+  id = "lfst_r_lfe2emprt",
+  time_format = "date"
+)
+
+reducation <- get_eurostat(
+  id = "edat_lfse_03",
+  time_format = "date"
+)
+
+##Merge causes errors in R apparenets, using joins can help with renaming with filter function first then merge the cleaned data rather than merging all data
+
+##Education does not have regional data with the eurostat information. I would need to pull it from elsewhere
+
+regionalgdp_clean <- regionalgdp |>
+  filter(str_starts(geo, "AT"), unit == "MIO_EUR", format(TIME_PERIOD, "%Y") >= 2014) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, GDP = values)
+
+runemployment_clean <- runemployment |>
+  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, unemployment = values)
+
+remployment_clean <- remployment |>
+  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, employment = values)
+
+reducation_clean <- reducation |>
+  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, education = values)
+
+total <- regionalgdp_clean |>
+  inner_join(runemployment_clean,
+             by = c("geo", "TIME_PERIOD")) |>
+  inner_join(remployment_clean,
+             by = c("geo", "TIME_PERIOD")) |>
+  inner_join(reducation_clean,
+             by = c("geo", "TIME_PERIOD"))
+
+total_noeducation <- regionalgdp_clean |>
+  inner_join(runemployment_clean,
+             by = c("geo", "TIME_PERIOD")) |>
+  inner_join(remployment_clean,
+             by = c("geo", "TIME_PERIOD")) 
+
+unemployed_GDP_EDU <- regionalgdp_clean |>
+  inner_join(runemployment_clean,
+             by = c("geo", "TIME_PERIOD")) |>
+  inner_join(reducation_clean,
+             by = c("geo", "TIME_PERIOD", "age", "sex"))
+
+unemployed_edu <- runemployment_clean |>
+  inner_join(reducation_clean,
+             by = c("geo", "TIME_PERIOD"))
+
+ggplot(unemployed_GDP_EDU, aes(x = TIME_PERIOD, y = GDP, geo == "BE")) +
+  geom_line()
+
+ggplot(regionalgdp_clean, aes(x = TIME_PERIOD, y = GDP/1000, color = geo)) +
+  geom_line()
+
+##This section includes the construction of a map and filling in the GDP data on the map. Same can be done more for the other datasets
+
+austria_map <- gisco_get_nuts(
+  year = "2021",
+  nuts_level = 2,
+  country = "AT",
+  resolution = "10"
+)
+
+gdp_2024 <- regionalgdp_clean |>
+  filter(
+    format(TIME_PERIOD, "%Y") == "2024"
+  ) |>
+  select(geo, GDP)
+
+austria_gdp_map <- austria_map |> 
+  left_join(
+    gdp_2024,
+    by = c("NUTS_ID" = "geo")
+  )
+
+yoy_gdp_austria <- regionalgdp_clean |>
+  arrange(TIME_PERIOD) |>
+  mutate(
+    yoy = (GDP - lag(GDP, 1)) / lag(GDP, 1) * 100
+  )
+
+ggplot(austria_gdp_map) +
+  geom_sf(aes(fill = GDP)) 
+
+yoy_gdp_mapaustria <- austria_map |>
+  left_join(yoy_gdp_austria,
+            by = c("NUTS_ID" = "geo"))
+
+yoy_gdp_austria_2024 <- yoy_gdp_mapaustria |>
+  filter(format(TIME_PERIOD, "%Y") == 2024)
+
+ggplot(yoy_gdp_austria_2024) +
+  geom_sf(aes(fill = yoy))
+
+ggplot(yoy_gdp_austria, aes(x = TIME_PERIOD, y = yoy, color = geo)) +
+  geom_line()
+
+##Forming a ggplot of unemployment, possibly using it for linear models as well
+
+runemployment_austria <- runemployment |>
+  filter(geo == "AT", age != "Y_GE15" & age != "Y_GE25") |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, unemployment = values, age)
+
+?filter()
+
+runemployment_austrian <- runemployment |>
+  filter(str_starts(geo, "AT")) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, unemployment = values, age)
+
+
+ggplot(runemployment_austria, aes(x = TIME_PERIOD, y = unemployment, color = age)) +
+  geom_line() + 
+  labs(title = "Unemployment Rate in Austria", x = "Years", y = "Unemployment Rate") +
+  theme(plot.title = element_text(hjust = 0.5))
+
+##Austrian map of unemployment
+
+runemployment_austria_tm <- runemployment |>
+  filter(str_starts(geo, "AT"), age == "Y15-74", format(TIME_PERIOD, "%Y") == 2024, sex == "T" ) |>
+  drop_na(values) |>
+  select(geo, TIME_PERIOD, unemployment = values, age)
+
+austria_unem_map <- austria_map |>
+  left_join(runemployment_austria_tm,
+            by = c("NUTS_ID" = "geo"))
+
+ggplot(austria_unem_map) +
+  geom_sf(aes(fill = unemployment)) +
+  labs(title = "Unemployment across Austria 2024", fill = "Unemployment") +
+  scale_fill_gradient(low = "white", high = "red", limits = c(0,11))
+
+?labs
+
+##Trying to do YoY
+
+## relative change
+unem_yoy_austria <- runemployment_austria_tm %>%
+  arrange(TIME_PERIOD) %>%
+  mutate(
+    YoY = round(unemployment - lag(unemployment, 12)) / lag(unemployment, 1) * 100
+  )
+
+##percentage point difference
+unem_yoy_austria <- runemployment_austria_tm %>%
+  arrange(TIME_PERIOD) %>%
+  mutate(
+    YoY = round(unemployment - lag(unemployment, 1)) 
+  )
+
+austria_yoy_unem_map <- austria_map |>
+  left_join(unem_yoy_austria,
+            by = c("NUTS_ID" = "geo"))
+
+ggplot(austria_yoy_unem_map) +
+  geom_sf(aes(fill = YoY)) 
+
+## Testing a linear regression on Austria
+##Education is defunct due to the values not being consistent. I would need to reclean education to numerically place each ISCED for better evaluations
+
+total$id <- as.numeric(factor(total$geo))
+
+lmtotal <- lm(log(unemployment) ~ log(GDP) + education + factor(TIME_PERIOD), total)
+
+total_noeducation$id <- as.numeric(factor(total_noeducation$geo))
+
+lmtotal_noeducation <- lm(log(unemployment) ~ log(GDP) + factor(TIME_PERIOD) + factor(id), total_noeducation)
+
+
+summary(lmtotal)
+
+lmtotal_noeducation <- lm(log(GDP) ~ log(unemployment) + factor(TIME_PERIOD) + factor(id), total_noeducation)
+
+summary(lmtotal_noeducation)
+
+?lm
+
+?summarise
