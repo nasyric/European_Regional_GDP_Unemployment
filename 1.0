@@ -39,24 +39,24 @@ reducation <- get_eurostat(
 ##Education does not have regional data with the eurostat information. I would need to pull it from elsewhere
 
 regionalgdp_clean <- regionalgdp |>
-  filter(str_starts(geo, "AT"), unit == "MIO_EUR", format(TIME_PERIOD, "%Y") >= 2014) |>
+  filter(str_detect(geo, "^[A-Z]{2}$"), unit == "MIO_EUR", format(TIME_PERIOD, "%Y") >= 2014) |>
   drop_na(values) |>
   select(geo, TIME_PERIOD, GDP = values)
 
 runemployment_clean <- runemployment |>
-  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  filter(str_detect(geo, "^[A-Z]{2}$"), format(TIME_PERIOD, "%Y") >= 2014) |>
   drop_na(values) |>
   select(geo, TIME_PERIOD, unemployment = values)
-
+  
 remployment_clean <- remployment |>
-  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  filter(str_detect(geo, "^[A-Z]{2}$"), format(TIME_PERIOD, "%Y") >= 2014) |>
   drop_na(values) |>
   select(geo, TIME_PERIOD, employment = values)
 
 reducation_clean <- reducation |>
-  filter(str_starts(geo, "AT"), format(TIME_PERIOD, "%Y") >= 2014) |>
+  filter(str_detect(geo, "^[A-Z]{2}$"), format(TIME_PERIOD, "%Y") >= 2014) |>
   drop_na(values) |>
-  select(geo, TIME_PERIOD, education = values)
+select(geo, TIME_PERIOD, education = values)
 
 total <- regionalgdp_clean |>
   inner_join(runemployment_clean,
@@ -82,6 +82,16 @@ unemployed_edu <- runemployment_clean |>
   inner_join(reducation_clean,
              by = c("geo", "TIME_PERIOD"))
 
+## YOY of Europe
+
+regionalgdp_clean <- regionalgdp_clean |>
+  arrange(geo, TIME_PERIOD) |>
+  group_by(geo) |>
+  mutate(
+    yoy = (GDP - lag(GDP, 1)) / lag(GDP, 1) * 100
+  ) |>
+  ungroup()
+
 ggplot(unemployed_GDP_EDU, aes(x = TIME_PERIOD, y = GDP, geo == "BE")) +
   geom_line()
 
@@ -90,6 +100,12 @@ ggplot(regionalgdp_clean, aes(x = TIME_PERIOD, y = GDP/1000, color = geo)) +
 
 ##This section includes the construction of a map and filling in the GDP data on the map. Same can be done more for the other datasets
 
+gdp_2024 <- regionalgdp_clean |>
+  filter(
+    format(TIME_PERIOD, "%Y") == "2024"
+  ) |>
+  select(geo, GDP, yoy)
+
 austria_map <- gisco_get_nuts(
   year = "2021",
   nuts_level = 2,
@@ -97,11 +113,7 @@ austria_map <- gisco_get_nuts(
   resolution = "10"
 )
 
-gdp_2024 <- regionalgdp_clean |>
-  filter(
-    format(TIME_PERIOD, "%Y") == "2024"
-  ) |>
-  select(geo, GDP)
+
 
 austria_gdp_map <- austria_map |> 
   left_join(
@@ -110,7 +122,7 @@ austria_gdp_map <- austria_map |>
   )
 
 yoy_gdp_austria <- regionalgdp_clean |>
-  arrange(TIME_PERIOD) |>
+  arrange(TIME_PERIOD, geo) |>
   mutate(
     yoy = (GDP - lag(GDP, 1)) / lag(GDP, 1) * 100
   )
@@ -138,15 +150,86 @@ runemployment_austria <- runemployment |>
   drop_na(values) |>
   select(geo, TIME_PERIOD, unemployment = values, age)
 
-?filter()
-
 runemployment_austrian <- runemployment |>
-  filter(str_starts(geo, "AT")) |>
+  filter(str_starts(geo, "AT"), freq == "A") |>
   drop_na(values) |>
-  select(geo, TIME_PERIOD, unemployment = values, age)
+  select(geo, TIME_PERIOD, unemployment = values, age, sex)
 
+runemployment |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74",
+    freq == "A",
+    unit == "PC"
+  ) |>
+  count(TIME_PERIOD)
 
-ggplot(runemployment_austria, aes(x = TIME_PERIOD, y = unemployment, color = age)) +
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74"
+  ) |>
+  count(TIME_PERIOD)
+
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74"
+  ) |>
+  select(-TIME_PERIOD, -unemployment) |>
+  distinct()
+
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74"
+  ) |>
+  group_by(TIME_PERIOD) |>
+  summarise(
+    observations = n(),
+    unique_values = n_distinct(unemployment),
+    .groups = "drop"
+  )
+
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74",
+    TIME_PERIOD == as.Date("2020-01-01")
+  ) |>
+  arrange(unemployment)
+
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74",) |>
+  count(TIME_PERIOD, unemployment) |>
+  filter(n > 1)
+
+runemployment_austrian |>
+  filter(
+    geo == "AT",
+    sex == "T",
+    age == "Y15-74"
+  ) |>
+  group_by(TIME_PERIOD) |>
+  summarise(
+    observations = n(),
+    unique_values = n_distinct(unemployment),
+    .groups = "drop"
+  )
+
+runemployment_austrian |>
+  mutate(TIME_PERIOD = year(TIME_PERIOD)) |>
+  group_by(TIME_PERIOD) |>
+  filter(geo == "AT", sex == "T", age != "Y_GE15", age != "Y_GE25", age == "Y15-74" ) |>
+  ggplot(aes(x = TIME_PERIOD, y = unemployment, color = age)) +
   geom_line() + 
   labs(title = "Unemployment Rate in Austria", x = "Years", y = "Unemployment Rate") +
   theme(plot.title = element_text(hjust = 0.5))
@@ -173,7 +256,7 @@ ggplot(austria_unem_map) +
 
 ## relative change
 unem_yoy_austria <- runemployment_austria_tm %>%
-  arrange(TIME_PERIOD) %>%
+  arrange(TIME_PERIOD, geo) %>%
   mutate(
     YoY = round(unemployment - lag(unemployment, 12)) / lag(unemployment, 1) * 100
   )
@@ -191,6 +274,44 @@ austria_yoy_unem_map <- austria_map |>
 
 ggplot(austria_yoy_unem_map) +
   geom_sf(aes(fill = YoY)) 
+
+## europe data not just austria 
+
+europe_map <- gisco_get_countries(
+  year = "2024", 
+  resolution = "20",
+  epsg = "4326"
+) |>
+  filter(EU_STAT == "T")
+
+europe_map <- st_crop(
+  europe_map,
+  xmin = -12,
+  xmax = 35,
+  ymin = 34,
+  ymax = 72
+)
+
+
+
+europe_map <- europe_map |>
+  left_join(gdp_2024, 
+            by = c("CNTR_ID" = "geo"))
+
+ggplot(europe_map) +
+  geom_sf(aes(fill = GDP/1000)) 
+
+ggplot(europe_map) +
+  geom_sf(aes(fill = yoy)) +
+  geom_sf_text(
+    data = europe_map |>
+      filter(!is.na(yoy)),
+    aes(label = paste0(sprintf("%.2f%%", yoy, "%"))),
+    size = 3,
+    fontface = "bold"
+  ) +
+  labs(title = "Europe Nominal GDP per Capita YOY", fill = "YoY in Percent")
+
 
 ## Testing a linear regression on Austria
 ##Education is defunct due to the values not being consistent. I would need to reclean education to numerically place each ISCED for better evaluations
